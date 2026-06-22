@@ -91,6 +91,10 @@ def find_crt_packages(manifest, msvc_ver):
             key = "crt_x64"
         elif pid.endswith(".CRT.ARM64.Desktop.base"):
             key = "crt_arm64"
+        elif pid.endswith(".CRT.x64.Store.base"):
+            key = "crt_x64_store"
+        elif pid.endswith(".CRT.ARM64.Store.base"):
+            key = "crt_arm64_store"
         if key:
             payloads = p.get("payloads", [])
             if payloads:
@@ -299,14 +303,16 @@ def assemble_tree(crt_extracts, sdk_headers_dir, sdk_libs_dirs, staging_dir):
         lib_dir = os.path.join(staging_dir, "lib", arch)
         os.makedirs(lib_dir, exist_ok=True)
 
-        # CRT libs
-        crt_key = f"crt_{arch}"
-        if crt_key in crt_extracts:
-            src = find_content_dir(crt_extracts[crt_key], os.path.join("lib", arch))
-            if src:
-                shutil.copytree(src, lib_dir, dirs_exist_ok=True)
-                libs = [f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")]
-                print(f"  {arch} crt libs: {len(libs)} .lib files")
+        # CRT libs (static from Desktop, DLL import libs from Store)
+        for crt_key in [f"crt_{arch}", f"crt_{arch}_store"]:
+            if crt_key in crt_extracts:
+                src = find_content_dir(crt_extracts[crt_key], os.path.join("lib", arch))
+                if src:
+                    before = len([f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")])
+                    shutil.copytree(src, lib_dir, dirs_exist_ok=True)
+                    after = len([f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")])
+                    label = "store" if "store" in crt_key else "desktop"
+                    print(f"  {arch} crt {label} libs: {after - before} .lib files")
 
         # SDK libs (ucrt + um)
         if arch in sdk_libs_dirs:

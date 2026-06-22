@@ -8,7 +8,7 @@ cross-compiling Windows applications with Clang.
 
 | Source | Contents | Format |
 |--------|----------|--------|
-| VS installer manifest | MSVC CRT: `vcruntime.h`, C++ STL headers, `libcmt.lib` | VSIX (zip) |
+| VS installer manifest | MSVC CRT: `vcruntime.h`, C++ STL headers, `libcmt.lib`, `msvcrt.lib` | VSIX (zip) |
 | NuGet | Windows SDK: `stdio.h`, `windows.h`, `kernel32.lib`, UCRT libs | .nupkg (zip) |
 
 All filenames are lowercased and `#include` directives are patched so
@@ -68,12 +68,8 @@ headers, plus a `/LIBPATH:` so the linker resolves import libraries
 ## Cross file
 
 A cross file for x86_64 is included at `hello-msvc/x86_64-windows-msvc.txt`.
-Key settings:
-
-- `b_vscrt = 'static_from_buildtype'` — use the static CRT (we don't ship
-  the DLL CRT import libs)
-- `/nodefaultlib:oldnames` — suppress a legacy POSIX compat lib that isn't
-  included
+Both static and DLL CRT linking are supported — Meson's `b_vscrt` option
+works as expected (defaults to DLL CRT in debug, static in release).
 
 ## Generator options
 

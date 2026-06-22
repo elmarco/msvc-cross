@@ -7,11 +7,10 @@ strip = 'true'
 windres = 'llvm-rc'
 
 [built-in options]
-b_vscrt = 'static_from_buildtype'
 c_args = ['--target=x86_64-windows-msvc']
 cpp_args = ['--target=x86_64-windows-msvc']
-c_link_args = ['--target=x86_64-windows-msvc', '-fuse-ld=lld', '-Wl,/nodefaultlib:oldnames']
-cpp_link_args = ['--target=x86_64-windows-msvc', '-fuse-ld=lld', '-Wl,/nodefaultlib:oldnames']
+c_link_args = ['--target=x86_64-windows-msvc', '-fuse-ld=lld']
+cpp_link_args = ['--target=x86_64-windows-msvc', '-fuse-ld=lld']
 
 [host_machine]
 system = 'windows'
