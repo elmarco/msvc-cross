@@ -412,7 +412,7 @@ project(
   license: 'LicenseRef-Microsoft-MSVC',
 )
 
-msvc_crt_inc = include_directories({inc_dirs_str})
+msvc_crt_inc = include_directories({inc_dirs_str}, is_system: true)
 
 cpu = host_machine.cpu_family()
 
