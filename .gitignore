@@ -9,3 +9,4 @@ msvc-crt/
 
 # Build directories
 hello-msvc/builddir/
+builddir-mingw/
