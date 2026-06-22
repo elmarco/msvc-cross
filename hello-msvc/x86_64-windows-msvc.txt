@@ -1,0 +1,20 @@
+[binaries]
+c = 'clang'
+cpp = 'clang++'
+ar = 'llvm-lib'
+ld = 'lld-link'
+strip = 'true'
+windres = 'llvm-rc'
+
+[built-in options]
+b_vscrt = 'static_from_buildtype'
+c_args = ['--target=x86_64-windows-msvc']
+cpp_args = ['--target=x86_64-windows-msvc']
+c_link_args = ['--target=x86_64-windows-msvc', '-fuse-ld=lld', '-Wl,/nodefaultlib:oldnames']
+cpp_link_args = ['--target=x86_64-windows-msvc', '-fuse-ld=lld', '-Wl,/nodefaultlib:oldnames']
+
+[host_machine]
+system = 'windows'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'

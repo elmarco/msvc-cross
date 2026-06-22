@@ -1,0 +1,11 @@
+# Downloaded/cached packages
+.cache/
+
+# Generated subproject output
+msvc-crt/
+
+# Old RPM artifacts
+*.tar.xz
+
+# Build directories
+hello-msvc/builddir/
