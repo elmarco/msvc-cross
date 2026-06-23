@@ -302,5 +302,6 @@ def _build_and_install(tarball_path: str, spec_path: str) -> None:
         print("No RPMs found after build.", file=__import__("sys").stderr)
         return
 
-    print("\nInstalling RPMs...")
-    subprocess.run(["sudo", "dnf", "install", "-y", *[str(r) for r in rpms]])
+    cmd = ["sudo", "dnf", "reinstall", "-y", *[str(r) for r in rpms]]
+    print(f"\n$ {' '.join(cmd)}")
+    subprocess.run(cmd)
