@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
+import subprocess
 import tarfile
 from pathlib import Path
 
@@ -216,6 +218,18 @@ def main() -> None:
         default=".",
         help="Directory for the tarball and spec file (default: .)",
     )
+    install_group = parser.add_mutually_exclusive_group()
+    install_group.add_argument(
+        "--install",
+        action="store_true",
+        default=None,
+        help="Build and install RPMs after generation",
+    )
+    install_group.add_argument(
+        "--no-install",
+        action="store_true",
+        help="Skip RPM build/install (just generate spec and tarball)",
+    )
     args = parser.parse_args()
 
     ctx = prepare(args)
@@ -252,9 +266,41 @@ def main() -> None:
         print("Output files:")
         print(f"  Tarball: {tarball_path}")
         print(f"  Spec:    {spec_path}")
-        print(f"\nTo build the RPM:")
-        print(f"  mkdir -p ~/rpmbuild/SOURCES")
-        print(f"  cp {tarball_name} ~/rpmbuild/SOURCES/")
-        print(f"  rpmbuild -ba {os.path.basename(spec_path)}")
+
+        if args.install:
+            do_install = True
+        elif args.no_install:
+            do_install = False
+        else:
+            do_install = input("\nBuild and install the RPMs? [y/N] ").strip().lower() == "y"
+
+        if do_install:
+            _build_and_install(tarball_path, spec_path)
+        else:
+            print(f"\nTo build the RPM manually:")
+            print(f"  mkdir -p ~/rpmbuild/SOURCES")
+            print(f"  cp {tarball_name} ~/rpmbuild/SOURCES/")
+            print(f"  rpmbuild -ba {os.path.basename(spec_path)}")
     finally:
         cleanup(ctx)
+
+
+def _build_and_install(tarball_path: str, spec_path: str) -> None:
+    sources_dir = Path.home() / "rpmbuild" / "SOURCES"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(tarball_path, sources_dir)
+
+    print("\nBuilding RPMs...")
+    result = subprocess.run(["rpmbuild", "-ba", spec_path])
+    if result.returncode != 0:
+        print("rpmbuild failed.", file=__import__("sys").stderr)
+        return
+
+    rpms_dir = Path.home() / "rpmbuild" / "RPMS" / "noarch"
+    rpms = sorted(rpms_dir.glob("msvc-crt-*.rpm"))
+    if not rpms:
+        print("No RPMs found after build.", file=__import__("sys").stderr)
+        return
+
+    print("\nInstalling RPMs...")
+    subprocess.run(["sudo", "dnf", "install", "-y", *[str(r) for r in rpms]])

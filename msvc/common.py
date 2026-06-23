@@ -140,12 +140,23 @@ def nuget_download_url(package_id: str, version: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def download(url: str, dest: Path) -> None:
+def download(url: str, dest: Path, retries: int = 3) -> None:
     if dest.exists():
         print(f"  cached: {dest.name}")
         return
     print(f"  fetching: {dest.name} ...")
-    urllib.request.urlretrieve(url, dest)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    for attempt in range(1, retries + 1):
+        try:
+            urllib.request.urlretrieve(url, tmp)
+            tmp.rename(dest)
+            return
+        except (OSError, urllib.error.URLError) as e:
+            tmp.unlink(missing_ok=True)
+            if attempt < retries:
+                print(f"  retry {attempt}/{retries} ({e})")
+            else:
+                raise
 
 
 def sha256sum(path: str | Path) -> str:
