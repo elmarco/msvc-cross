@@ -31,6 +31,11 @@ VS_CHANNELS = {
 DEFAULT_CHANNEL = "2022"
 
 
+def _ver_key(v):
+    """Sort key for dotted version strings: numeric comparison per segment."""
+    return tuple(int(x) for x in v.split("."))
+
+
 def fetch_json(url):
     with urllib.request.urlopen(url) as r:
         return json.loads(r.read())
@@ -470,7 +475,7 @@ def main():
         sys.exit(1)
 
     if args.list_versions:
-        for ver, pkg_ver in sorted(versions.items()):
+        for ver, pkg_ver in sorted(versions.items(), key=lambda x: _ver_key(x[0])):
             print(f"  {ver}  (package version: {pkg_ver})")
         return
 
@@ -481,7 +486,7 @@ def main():
             print(f"ERROR: Version {msvc_ver} not found. Use --list-versions.", file=sys.stderr)
             sys.exit(1)
     else:
-        msvc_ver = sorted(versions.keys())[-1]
+        msvc_ver = sorted(versions.keys(), key=_ver_key)[-1]
     print(f"Using MSVC version: {msvc_ver}")
 
     # Find packages

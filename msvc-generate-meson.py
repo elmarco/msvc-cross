@@ -34,6 +34,11 @@ VS_CHANNELS = {
 
 DEFAULT_CHANNEL = "2022"
 
+
+def _ver_key(v):
+    """Sort key for dotted version strings: numeric comparison per segment."""
+    return tuple(int(x) for x in v.split("."))
+
 NUGET_FLAT = "https://api.nuget.org/v3-flatcontainer"
 
 
@@ -492,7 +497,7 @@ def main():
         sys.exit(1)
 
     if args.list_versions:
-        for ver, pkg_ver in sorted(versions.items()):
+        for ver, pkg_ver in sorted(versions.items(), key=lambda x: _ver_key(x[0])):
             print(f"  {ver}  (package version: {pkg_ver})")
         return
 
@@ -505,7 +510,7 @@ def main():
             )
             sys.exit(1)
     else:
-        msvc_ver = sorted(versions.keys())[-1]
+        msvc_ver = sorted(versions.keys(), key=_ver_key)[-1]
     print(f"Using MSVC version: {msvc_ver}")
 
     # --- CRT packages ---
