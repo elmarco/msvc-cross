@@ -45,13 +45,13 @@ def generate_pc_files(version: str, staging_dir: str) -> None:
             f"includedir=${{prefix}}/share/msvc/include\n"
             f"libdir=${{prefix}}/{triple}/lib/msvc\n"
             f"\n"
-            f"Name: msvc-crt\n"
+            f"Name: msvc-cross\n"
             f"Description: MSVC CRT and Windows SDK for cross-compilation\n"
             f"Version: {version}\n"
             f"Cflags: {cflags}\n"
             f"Libs: -Wl,/LIBPATH:${{libdir}}\n"
         )
-        pc_path = os.path.join(pc_dir, "msvc-crt.pc")
+        pc_path = os.path.join(pc_dir, "msvc-cross.pc")
         with open(pc_path, "w") as f:
             f.write(pc)
         print(f"  {pc_path}")
@@ -102,14 +102,14 @@ def generate_spec(
 # To regenerate:
 #   ./gen rpm --cache-dir .cache
 
-Name:           msvc-crt
+Name:           msvc-cross
 Version:        {version}
 Release:        1%{{?dist}}
 Summary:        MSVC CRT and Windows SDK for cross-compilation
 License:        LicenseRef-Microsoft-MSVC
 URL:            https://visualstudio.microsoft.com/downloads/
 
-Source0:        msvc-crt-%{{version}}.tar.xz
+Source0:        msvc-cross-%{{version}}.tar.xz
 
 BuildArch:      noarch
 
@@ -122,10 +122,10 @@ cross-compiling Windows applications using clang.
 # ---------------------------------------------------------------------------
 # Headers subpackage
 # ---------------------------------------------------------------------------
-%package -n msvc-crt-headers
+%package -n msvc-cross-headers
 Summary:        MSVC CRT and Windows SDK headers for cross-compilation
 
-%description -n msvc-crt-headers
+%description -n msvc-cross-headers
 MSVC CRT headers (vcruntime.h, sal.h, C++ STL), UCRT headers (stdio.h),
 and Windows SDK headers (windows.h, shared, WinRT). All filenames are
 lowercased and #include directives are fixed for case-sensitive filesystems.
@@ -133,30 +133,30 @@ lowercased and #include directives are fixed for case-sensitive filesystems.
 # ---------------------------------------------------------------------------
 # x64 libraries
 # ---------------------------------------------------------------------------
-%package -n msvc-crt-x64
+%package -n msvc-cross-x64
 Summary:        MSVC CRT and Windows SDK x64 libraries for cross-compilation
-Requires:       msvc-crt-headers = %{{version}}-%{{release}}
+Requires:       msvc-cross-headers = %{{version}}-%{{release}}
 
-%description -n msvc-crt-x64
+%description -n msvc-cross-x64
 x64 import libraries: MSVC CRT (libcmt.lib, msvcrt.lib), UCRT, and
 Windows SDK (kernel32.lib, user32.lib, etc.). Includes a pkg-config file
-for Meson integration via dependency('msvc-crt').
+for Meson integration via dependency('msvc-cross').
 
 # ---------------------------------------------------------------------------
 # ARM64 libraries
 # ---------------------------------------------------------------------------
-%package -n msvc-crt-arm64
+%package -n msvc-cross-arm64
 Summary:        MSVC CRT and Windows SDK ARM64 libraries for cross-compilation
-Requires:       msvc-crt-headers = %{{version}}-%{{release}}
+Requires:       msvc-cross-headers = %{{version}}-%{{release}}
 
-%description -n msvc-crt-arm64
+%description -n msvc-cross-arm64
 ARM64 import libraries: MSVC CRT, UCRT, and Windows SDK. Includes a
-pkg-config file for Meson integration via dependency('msvc-crt').
+pkg-config file for Meson integration via dependency('msvc-cross').
 
 # ===========================================================================
 
 %prep
-%autosetup -n msvc-crt-%{{version}}
+%autosetup -n msvc-cross-%{{version}}
 
 %build
 # Pre-processed by ./gen rpm; nothing to build.
@@ -170,25 +170,25 @@ cp -a include %{{buildroot}}%{{_datadir}}/msvc/include
 mkdir -p %{{buildroot}}%{{_prefix}}/x86_64-windows-msvc/lib
 cp -a lib/x64 %{{buildroot}}%{{_prefix}}/x86_64-windows-msvc/lib/msvc
 mkdir -p %{{buildroot}}%{{_prefix}}/x86_64-windows-msvc/lib/pkgconfig
-cp -a pkgconfig/x64/msvc-crt.pc %{{buildroot}}%{{_prefix}}/x86_64-windows-msvc/lib/pkgconfig/
+cp -a pkgconfig/x64/msvc-cross.pc %{{buildroot}}%{{_prefix}}/x86_64-windows-msvc/lib/pkgconfig/
 
 # ARM64 libs + pkg-config
 mkdir -p %{{buildroot}}%{{_prefix}}/aarch64-windows-msvc/lib
 cp -a lib/arm64 %{{buildroot}}%{{_prefix}}/aarch64-windows-msvc/lib/msvc
 mkdir -p %{{buildroot}}%{{_prefix}}/aarch64-windows-msvc/lib/pkgconfig
-cp -a pkgconfig/arm64/msvc-crt.pc %{{buildroot}}%{{_prefix}}/aarch64-windows-msvc/lib/pkgconfig/
+cp -a pkgconfig/arm64/msvc-cross.pc %{{buildroot}}%{{_prefix}}/aarch64-windows-msvc/lib/pkgconfig/
 
-%files -n msvc-crt-headers
+%files -n msvc-cross-headers
 %license LICENSE.txt
 %dir %{{_datadir}}/msvc
 %{{_datadir}}/msvc/include/
 
-%files -n msvc-crt-x64
+%files -n msvc-cross-x64
 %license LICENSE.txt
 %{{_prefix}}/x86_64-windows-msvc/lib/msvc/
 %{{_prefix}}/x86_64-windows-msvc/lib/pkgconfig/
 
-%files -n msvc-crt-arm64
+%files -n msvc-cross-arm64
 %license LICENSE.txt
 %{{_prefix}}/aarch64-windows-msvc/lib/msvc/
 %{{_prefix}}/aarch64-windows-msvc/lib/pkgconfig/
@@ -197,7 +197,7 @@ cp -a pkgconfig/arm64/msvc-crt.pc %{{buildroot}}%{{_prefix}}/aarch64-windows-msv
 * {changelog_date} MSVC packager <msvc@fedora> - {version}-1
 - Auto-generated from Visual Studio installer packages
 """
-    spec_path = os.path.join(output_dir, "msvc-crt.spec")
+    spec_path = os.path.join(output_dir, "msvc-cross.spec")
     with open(spec_path, "w") as f:
         f.write(spec)
     return spec_path
@@ -244,7 +244,7 @@ def main() -> None:
         generate_pc_files(ctx.version, ctx.staging_dir)
 
         print("\nCreating tarball:")
-        tarball_name = f"msvc-crt-{ctx.version}.tar.xz"
+        tarball_name = f"msvc-cross-{ctx.version}.tar.xz"
         tarball_path = create_tarball(ctx.staging_dir, tarball_name, str(output_dir))
         tb_hash = sha256sum(tarball_path)
         tb_size = os.path.getsize(tarball_path)
@@ -297,7 +297,7 @@ def _build_and_install(tarball_path: str, spec_path: str) -> None:
         return
 
     rpms_dir = Path.home() / "rpmbuild" / "RPMS" / "noarch"
-    rpms = sorted(rpms_dir.glob("msvc-crt-*.rpm"))
+    rpms = sorted(rpms_dir.glob("msvc-cross-*.rpm"))
     if not rpms:
         print("No RPMs found after build.", file=__import__("sys").stderr)
         return

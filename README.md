@@ -1,4 +1,4 @@
-# msvc-crt — MSVC cross-compilation from Linux
+# msvc-cross — MSVC cross-compilation from Linux
 
 Download Microsoft Visual C++ headers and libraries, process them for
 case-sensitive filesystems, and package them for cross-compiling Windows
@@ -19,14 +19,14 @@ headers work on ext4/btrfs/xfs.
 ## Usage
 
 ```sh
-./gen meson --cache-dir .cache --output-dir msvc-crt   # Meson subproject
+./gen meson --cache-dir .cache --output-dir msvc-cross   # Meson subproject
 ./gen rpm   --cache-dir .cache                          # RPM spec + tarball
 ```
 
 ### Meson subproject
 
 Produces a ready-to-use Meson subproject directory with headers, libs,
-and a `meson.build` that exposes `dependency('msvc-crt')`.
+and a `meson.build` that exposes `dependency('msvc-cross')`.
 
 ### RPM package
 
@@ -35,7 +35,7 @@ cannot be hosted on COPR or Fedora repos due to Microsoft's license.
 
 ```sh
 ./gen rpm --cache-dir .cache
-rpmbuild -ba msvc-crt.spec
+rpmbuild -ba msvc-cross.spec
 ```
 
 ## Requirements
@@ -49,13 +49,13 @@ rpmbuild -ba msvc-crt.spec
 Generate the subproject (downloads ~350 MB, cached for reruns):
 
 ```sh
-./gen meson --cache-dir .cache --output-dir msvc-crt
+./gen meson --cache-dir .cache --output-dir msvc-cross
 ```
 
 Use it in your Meson project:
 
 ```sh
-ln -s /path/to/msvc-crt subprojects/msvc-crt
+ln -s /path/to/msvc-cross subprojects/msvc-cross
 meson setup builddir --cross-file x86_64-windows-msvc.txt
 ninja -C builddir
 ```
@@ -63,8 +63,8 @@ ninja -C builddir
 In your `meson.build`:
 
 ```meson
-msvc_crt_dep = dependency('msvc-crt')
-executable('app', 'main.c', dependencies: msvc_crt_dep)
+msvc_cross_dep = dependency('msvc-cross')
+executable('app', 'main.c', dependencies: msvc_cross_dep)
 ```
 
 The subproject provides system include paths for MSVC CRT, UCRT, and
@@ -77,7 +77,7 @@ The `hello-msvc/` directory has a working example:
 
 ```sh
 cd hello-msvc
-ln -s ../msvc-crt subprojects/msvc-crt
+ln -s ../msvc-cross subprojects/msvc-cross
 meson setup builddir --cross-file x86_64-windows-msvc.txt
 ninja -C builddir
 file builddir/hello.exe

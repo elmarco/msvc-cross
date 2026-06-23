@@ -613,7 +613,7 @@ def prepare(
         staging_dir.mkdir(parents=True)
         staging = staging_dir
     else:
-        staging = work_dir / f"msvc-crt-{version}"
+        staging = work_dir / f"msvc-cross-{version}"
         staging.mkdir()
     assemble_tree(crt_extracts, sdk_headers_dir, sdk_libs_dirs, str(staging))
 

@@ -2,11 +2,11 @@
 .cache/
 
 # Generated subproject output
-msvc-crt/
+msvc-cross/
 
 # Old RPM artifacts
-msvc-crt-*.tar.xz
-msvc-crt.spec
+msvc-cross-*.tar.xz
+msvc-cross.spec
 
 # Meson subproject links
 hello-msvc/subprojects/

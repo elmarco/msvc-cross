@@ -62,17 +62,17 @@ def generate_meson_build(
 #   ./gen meson --cache-dir .cache --output-dir <this-dir>
 #
 # Usage in your project:
-#   msvc_crt = subproject('msvc-crt')
-#   msvc_crt_dep = msvc_crt.get_variable('msvc_crt_dep')
-#   executable('app', 'main.c', dependencies: msvc_crt_dep)
+#   msvc_cross = subproject('msvc-cross')
+#   msvc_cross_dep = msvc_cross.get_variable('msvc_cross_dep')
+#   executable('app', 'main.c', dependencies: msvc_cross_dep)
 
 project(
-  'msvc-crt',
+  'msvc-cross',
   version: '{version}',
   license: 'LicenseRef-Microsoft-MSVC',
 )
 
-msvc_crt_inc = include_directories({inc_dirs_str}, is_system: true)
+msvc_cross_inc = include_directories({inc_dirs_str}, is_system: true)
 
 cpu = host_machine.cpu_family()
 
@@ -84,12 +84,12 @@ else
   error('MSVC CRT: unsupported cpu family: ' + cpu)
 endif
 
-msvc_crt_dep = declare_dependency(
-  include_directories: msvc_crt_inc,
+msvc_cross_dep = declare_dependency(
+  include_directories: msvc_cross_inc,
   link_args: ['-L' + lib_dir],
 )
 
-meson.override_dependency('msvc-crt', msvc_crt_dep)
+meson.override_dependency('msvc-cross', msvc_cross_dep)
 """
     meson_path = os.path.join(staging_dir, "meson.build")
     with open(meson_path, "w") as f:
@@ -109,8 +109,8 @@ def main() -> None:
     add_common_args(parser)
     parser.add_argument(
         "--output-dir",
-        default="msvc-crt",
-        help="Output directory for the Meson subproject (default: msvc-crt)",
+        default="msvc-cross",
+        help="Output directory for the Meson subproject (default: msvc-cross)",
     )
     args = parser.parse_args()
 
@@ -134,11 +134,11 @@ def main() -> None:
         print(f"Meson subproject ready: {output_dir}")
         print(f"  headers + {x64_count} x64 libs + {arm64_count} arm64 libs")
         print(f"\nUsage:")
-        print(f"  cp -r {output_dir} /path/to/your-project/subprojects/msvc-crt")
+        print(f"  cp -r {output_dir} /path/to/your-project/subprojects/msvc-cross")
         print(f"  # or symlink:")
-        print(f"  ln -s {output_dir} /path/to/your-project/subprojects/msvc-crt")
+        print(f"  ln -s {output_dir} /path/to/your-project/subprojects/msvc-cross")
         print(f"\n  # In your meson.build:")
-        print(f"  msvc_crt = subproject('msvc-crt')")
-        print(f"  msvc_crt_dep = msvc_crt.get_variable('msvc_crt_dep')")
+        print(f"  msvc_cross = subproject('msvc-cross')")
+        print(f"  msvc_cross_dep = msvc_cross.get_variable('msvc_cross_dep')")
     finally:
         cleanup(ctx)
