@@ -1,20 +1,12 @@
-#!/usr/bin/env python3
-#
-# Download MSVC CRT headers/libraries and the Windows SDK, process for
-# case-sensitive filesystems, and generate a Meson subproject.
-#
-# Components fetched:
-#   - MSVC CRT: vcruntime.h, sal.h, C++ STL headers, libcmt.lib (VSIX from VS manifest)
-#   - Windows SDK: stdio.h, windows.h, kernel32.lib, ucrt libs (NuGet)
-#
-# Usage:
-#   python3 msvc-generate-meson.py [--output-dir DIR] [--cache-dir DIR]
-#
-# The output can be placed directly into subprojects/msvc-crt/ of any Meson
-# project, then consumed with:
-#
-#   msvc_crt = subproject('msvc-crt')
-#   msvc_crt_dep = msvc_crt.get_variable('msvc_crt_dep')
+"""Shared infrastructure for MSVC cross-compilation generators.
+
+Downloads MSVC CRT headers/libraries and Windows SDK from Microsoft's
+VS installer manifest and NuGet, processes them for case-sensitive
+filesystems (lowercase filenames, fixed #include directives), and
+assembles a staging tree that generator-specific code can package.
+"""
+
+from __future__ import annotations
 
 import argparse
 import hashlib
@@ -23,36 +15,47 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import urllib.request
 import zipfile
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-VS_CHANNELS = {
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+VS_CHANNELS: dict[str, str] = {
     "2022": "https://aka.ms/vs/17/release/channel",
     "2022-pre": "https://aka.ms/vs/17/pre/channel",
 }
 
 DEFAULT_CHANNEL = "2022"
 
+NUGET_FLAT = "https://api.nuget.org/v3-flatcontainer"
 
-def _ver_key(v):
+# ---------------------------------------------------------------------------
+# Version helpers
+# ---------------------------------------------------------------------------
+
+
+def _ver_key(v: str) -> tuple[int, ...]:
     """Sort key for dotted version strings: numeric comparison per segment."""
     return tuple(int(x) for x in v.split("."))
 
-NUGET_FLAT = "https://api.nuget.org/v3-flatcontainer"
-
 
 # ---------------------------------------------------------------------------
-# VS manifest resolution and package discovery
+# VS manifest resolution
 # ---------------------------------------------------------------------------
 
 
-def fetch_json(url):
+def fetch_json(url: str) -> Any:
     with urllib.request.urlopen(url) as r:
         return json.loads(r.read())
 
 
-def get_vs_manifest(channel_url):
+def get_vs_manifest(channel_url: str) -> dict[str, Any]:
     """Two-step resolution: channel -> VS manifest with all packages."""
     channel = fetch_json(channel_url)
     for item in channel.get("channelItems", []):
@@ -64,9 +67,9 @@ def get_vs_manifest(channel_url):
     raise RuntimeError("Could not find VS manifest in channel data")
 
 
-def discover_msvc_versions(manifest):
+def discover_msvc_versions(manifest: dict[str, Any]) -> dict[str, str]:
     """Find all MSVC toolchain versions in the manifest."""
-    versions = {}
+    versions: dict[str, str] = {}
     for p in manifest.get("packages", []):
         pid = p.get("id", "")
         if (
@@ -81,10 +84,12 @@ def discover_msvc_versions(manifest):
     return versions
 
 
-def find_crt_packages(manifest, msvc_ver):
-    """Find CRT headers and libs packages for a given MSVC version."""
+def find_packages(
+    manifest: dict[str, Any], msvc_ver: str
+) -> dict[str, dict[str, Any]]:
+    """Find CRT header and library packages for a given MSVC version."""
     prefix = f"Microsoft.VC.{msvc_ver}"
-    result = {}
+    result: dict[str, dict[str, Any]] = {}
     for p in manifest.get("packages", []):
         pid = p.get("id", "")
         if not pid.startswith(prefix):
@@ -118,14 +123,14 @@ def find_crt_packages(manifest, msvc_ver):
 # ---------------------------------------------------------------------------
 
 
-def nuget_latest_version(package_id):
+def nuget_latest_version(package_id: str) -> str:
     """Get the latest version of a NuGet package."""
     url = f"{NUGET_FLAT}/{package_id.lower()}/index.json"
     versions = fetch_json(url)["versions"]
     return versions[-1]
 
 
-def nuget_download_url(package_id, version):
+def nuget_download_url(package_id: str, version: str) -> str:
     pid = package_id.lower()
     return f"{NUGET_FLAT}/{pid}/{version}/{pid}.{version}.nupkg"
 
@@ -135,7 +140,7 @@ def nuget_download_url(package_id, version):
 # ---------------------------------------------------------------------------
 
 
-def download(url, dest):
+def download(url: str, dest: Path) -> None:
     if dest.exists():
         print(f"  cached: {dest.name}")
         return
@@ -143,7 +148,7 @@ def download(url, dest):
     urllib.request.urlretrieve(url, dest)
 
 
-def sha256sum(path):
+def sha256sum(path: str | Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(8192), b""):
@@ -151,13 +156,18 @@ def sha256sum(path):
     return h.hexdigest()
 
 
-def extract_zip(zip_path, dest):
+def extract_zip(zip_path: str | Path, dest: str | Path) -> None:
     with zipfile.ZipFile(zip_path, "r") as zf:
         zf.extractall(dest)
 
 
-def find_content_dir(extract_dir, subpath):
-    """Find the versioned content directory inside an extracted vsix.
+# ---------------------------------------------------------------------------
+# Content directory finders
+# ---------------------------------------------------------------------------
+
+
+def find_content_dir(extract_dir: str, subpath: str) -> str | None:
+    """Find the versioned content directory inside an extracted VSIX.
 
     Layout: Contents/VC/Tools/MSVC/<build_ver>/<subpath>
     """
@@ -177,13 +187,10 @@ def find_content_dir(extract_dir, subpath):
     return None
 
 
-def find_sdk_dir(extract_dir, category):
+def find_sdk_dir(extract_dir: str, category: str) -> str | None:
     """Find versioned directory inside extracted Windows SDK NuGet.
 
     Layout: c/<category>/<ver>/...
-      category = Include, Lib, Source
-    For libs: c/<libtype>/<arch>/...
-      libtype = um, ucrt
     """
     base = os.path.join(extract_dir, "c", category)
     if not os.path.isdir(base):
@@ -204,13 +211,14 @@ _INCLUDE_RE = re.compile(
 )
 
 
-def _fix_include_match(m):
+def _fix_include_match(m: re.Match) -> str:
     prefix, open_q, path, close_q = m.groups()
     fixed = path.lower().replace("\\", "/")
     return prefix + open_q + fixed + close_q
 
 
-def lowercase_tree(path):
+def lowercase_tree(path: str) -> None:
+    """Recursively rename all files and directories to lowercase."""
     for root, dirs, files in os.walk(path, topdown=False):
         for name in files:
             lower = name.lower()
@@ -227,7 +235,8 @@ def lowercase_tree(path):
                     os.rename(src, dst)
 
 
-def _merge_trees(src, dst):
+def _merge_trees(src: str, dst: str) -> None:
+    """Recursively merge src tree into dst, handling case collisions."""
     for item in os.listdir(src):
         s = os.path.join(src, item)
         d = os.path.join(dst, item)
@@ -248,7 +257,8 @@ def _merge_trees(src, dst):
         pass
 
 
-def fix_includes(path):
+def fix_includes(path: str) -> None:
+    """Fix #include directives for case-sensitive filesystems."""
     for root, _dirs, files in os.walk(path):
         for name in files:
             fpath = os.path.join(root, name)
@@ -269,18 +279,22 @@ def fix_includes(path):
 # ---------------------------------------------------------------------------
 
 
-def assemble_tree(crt_extracts, sdk_headers_dir, sdk_libs_dirs, staging_dir):
-    """Assemble the final directory tree.
+def assemble_tree(
+    crt_extracts: dict[str, str],
+    sdk_headers_dir: str | None,
+    sdk_libs_dirs: dict[str, str],
+    staging_dir: str,
+) -> None:
+    """Assemble the final directory tree from extracted packages.
 
     Output layout:
-        include/msvc/     - MSVC CRT headers (vcruntime.h, STL, etc.)
-        include/ucrt/     - UCRT headers (stdio.h, stdlib.h, etc.)
-        include/shared/   - Windows SDK shared headers
-        include/um/       - Windows SDK user-mode headers (windows.h, etc.)
-        include/winrt/    - WinRT headers
-        lib/<arch>/       - all .lib files (CRT + UCRT + SDK um)
+        include/msvc/     — MSVC CRT headers (vcruntime.h, STL, etc.)
+        include/ucrt/     — UCRT headers (stdio.h, stdlib.h, etc.)
+        include/shared/   — Windows SDK shared headers
+        include/um/       — Windows SDK user-mode headers (windows.h, etc.)
+        include/winrt/    — WinRT headers
+        lib/<arch>/       — all .lib files (CRT + UCRT + SDK um)
     """
-    # --- Include dirs ---
     crt_inc = os.path.join(staging_dir, "include", "msvc")
     os.makedirs(crt_inc, exist_ok=True)
 
@@ -290,7 +304,6 @@ def assemble_tree(crt_extracts, sdk_headers_dir, sdk_libs_dirs, staging_dir):
             shutil.copytree(src, crt_inc, dirs_exist_ok=True)
             print(f"  msvc headers: {len(os.listdir(crt_inc))} top-level entries")
 
-    # SDK headers: ucrt, um, shared, winrt
     if sdk_headers_dir:
         inc_base = find_sdk_dir(sdk_headers_dir, "Include")
         if inc_base:
@@ -303,34 +316,40 @@ def assemble_tree(crt_extracts, sdk_headers_dir, sdk_libs_dirs, staging_dir):
                     count = sum(1 for _, _, f in os.walk(dst) for _ in f)
                     print(f"  sdk {subdir} headers: {count} files")
 
-    # --- Libs ---
-    for arch, arch_name in [("x64", "x64"), ("arm64", "arm64")]:
+    for arch in ["x64", "arm64"]:
         lib_dir = os.path.join(staging_dir, "lib", arch)
         os.makedirs(lib_dir, exist_ok=True)
 
-        # CRT libs (static from Desktop, DLL import libs from Store)
         for crt_key in [f"crt_{arch}", f"crt_{arch}_store"]:
             if crt_key in crt_extracts:
-                src = find_content_dir(crt_extracts[crt_key], os.path.join("lib", arch))
+                src = find_content_dir(
+                    crt_extracts[crt_key], os.path.join("lib", arch)
+                )
                 if src:
-                    before = len([f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")])
+                    before = len(
+                        [f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")]
+                    )
                     shutil.copytree(src, lib_dir, dirs_exist_ok=True)
-                    after = len([f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")])
+                    after = len(
+                        [f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")]
+                    )
                     label = "store" if "store" in crt_key else "desktop"
                     print(f"  {arch} crt {label} libs: {after - before} .lib files")
 
-        # SDK libs (ucrt + um)
         if arch in sdk_libs_dirs:
             sdk_ext = sdk_libs_dirs[arch]
             for libtype in ["ucrt", "um"]:
                 src = os.path.join(sdk_ext, "c", libtype, arch)
                 if os.path.isdir(src):
-                    before = len([f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")])
+                    before = len(
+                        [f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")]
+                    )
                     shutil.copytree(src, lib_dir, dirs_exist_ok=True)
-                    after = len([f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")])
+                    after = len(
+                        [f for f in os.listdir(lib_dir) if f.lower().endswith(".lib")]
+                    )
                     print(f"  {arch} sdk {libtype} libs: {after - before} .lib files")
 
-    # --- License ---
     license_path = os.path.join(staging_dir, "LICENSE.txt")
     with open(license_path, "w") as f:
         f.write(
@@ -348,7 +367,6 @@ def assemble_tree(crt_extracts, sdk_headers_dir, sdk_libs_dirs, staging_dir):
             "redistributed. Do not upload to public package repositories.\n"
         )
 
-    # --- Case-fix everything ---
     print("  lowercasing file names...")
     for sub in ["msvc", "ucrt", "um", "shared", "winrt"]:
         d = os.path.join(staging_dir, "include", sub)
@@ -367,90 +385,12 @@ def assemble_tree(crt_extracts, sdk_headers_dir, sdk_libs_dirs, staging_dir):
 
 
 # ---------------------------------------------------------------------------
-# Meson subproject generation
+# Shared CLI and pipeline
 # ---------------------------------------------------------------------------
 
 
-def collect_libs(lib_dir):
-    """Return sorted list of .lib filenames in a directory."""
-    if not os.path.isdir(lib_dir):
-        return []
-    return sorted(f for f in os.listdir(lib_dir) if f.lower().endswith(".lib"))
-
-
-def generate_meson_build(version, msvc_ver, sdk_ver, staging_dir, pkg_info):
-    inc_dirs = ["'include' / 'msvc'"]
-    for sub in ["ucrt", "um", "shared", "winrt"]:
-        d = os.path.join(staging_dir, "include", sub)
-        if os.path.isdir(d):
-            inc_dirs.append(f"'include' / '{sub}'")
-
-    inc_dirs_str = ", ".join(inc_dirs)
-
-    src_comments = "\n".join(
-        f"# {key}: {info['id']} v{info['version']}" for key, info in pkg_info.items()
-    )
-
-    meson = f"""\
-# Generated by msvc-generate-meson.py
-# MSVC toolchain version: {msvc_ver}
-# CRT version: {version}
-# Windows SDK version: {sdk_ver}
-#
-# Upstream packages:
-{src_comments}
-# sdk_headers: Microsoft.Windows.SDK.CPP v{sdk_ver}
-# sdk_x64: Microsoft.Windows.SDK.CPP.x64 v{sdk_ver}
-# sdk_arm64: Microsoft.Windows.SDK.CPP.arm64 v{sdk_ver}
-#
-# To regenerate:
-#   python3 msvc-generate-meson.py --cache-dir .cache --output-dir <this-dir>
-#
-# Usage in your project:
-#   msvc_crt = subproject('msvc-crt')
-#   msvc_crt_dep = msvc_crt.get_variable('msvc_crt_dep')
-#   executable('app', 'main.c', dependencies: msvc_crt_dep)
-
-project(
-  'msvc-crt',
-  version: '{version}',
-  license: 'LicenseRef-Microsoft-MSVC',
-)
-
-msvc_crt_inc = include_directories({inc_dirs_str}, is_system: true)
-
-cpu = host_machine.cpu_family()
-
-if cpu == 'x86_64'
-  lib_dir = meson.current_source_dir() / 'lib' / 'x64'
-elif cpu == 'aarch64'
-  lib_dir = meson.current_source_dir() / 'lib' / 'arm64'
-else
-  error('MSVC CRT: unsupported cpu family: ' + cpu)
-endif
-
-msvc_crt_dep = declare_dependency(
-  include_directories: msvc_crt_inc,
-  link_args: ['-L' + lib_dir],
-)
-
-meson.override_dependency('msvc-crt', msvc_crt_dep)
-"""
-    meson_path = os.path.join(staging_dir, "meson.build")
-    with open(meson_path, "w") as f:
-        f.write(meson)
-    return meson_path
-
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-
-
-def main():
-    parser = argparse.ArgumentParser(
-        description="Download MSVC CRT + Windows SDK and generate a Meson subproject"
-    )
+def add_common_args(parser: argparse.ArgumentParser) -> None:
+    """Add the CLI arguments shared by all generators."""
     parser.add_argument(
         "--msvc-version",
         help="MSVC toolchain version slug, e.g. '14.44.17.14' (default: latest)",
@@ -464,11 +404,6 @@ def main():
         default=DEFAULT_CHANNEL,
         choices=VS_CHANNELS.keys(),
         help="VS release channel (default: 2022)",
-    )
-    parser.add_argument(
-        "--output-dir",
-        default="msvc-crt",
-        help="Output directory for the Meson subproject (default: msvc-crt)",
     )
     parser.add_argument(
         "--cache-dir",
@@ -485,8 +420,37 @@ def main():
         action="store_true",
         help="Download, extract, and show package contents without generating output",
     )
-    args = parser.parse_args()
 
+
+@dataclass
+class MsvcContext:
+    """Result of the shared prepare() pipeline."""
+
+    manifest: dict[str, Any]
+    versions: dict[str, str]
+    msvc_ver: str
+    version: str
+    sdk_ver: str
+    pkg_info: dict[str, dict[str, Any]]
+    staging_dir: str
+    work_dir: Path
+    cache_dir: Path
+    cleanup_cache: bool
+
+
+def prepare(
+    args: argparse.Namespace, *, staging_dir: Path | None = None
+) -> MsvcContext | None:
+    """Fetch manifest, download packages, extract, and assemble.
+
+    Returns None when --list-versions or --inspect was requested (output
+    already printed).  Otherwise returns a context whose staging_dir
+    contains the assembled tree.
+
+    *staging_dir*: where to assemble.  When None a subdirectory inside
+    a temporary work_dir is used (suitable for tarballing).  When given,
+    the tree is assembled directly there (suitable for Meson subproject).
+    """
     channel_url = VS_CHANNELS[args.channel]
     print(f"Fetching VS channel manifest ({args.channel})...")
     manifest = get_vs_manifest(channel_url)
@@ -499,7 +463,7 @@ def main():
     if args.list_versions:
         for ver, pkg_ver in sorted(versions.items(), key=lambda x: _ver_key(x[0])):
             print(f"  {ver}  (package version: {pkg_ver})")
-        return
+        return None
 
     if args.msvc_version:
         msvc_ver = args.msvc_version
@@ -513,8 +477,7 @@ def main():
         msvc_ver = sorted(versions.keys(), key=_ver_key)[-1]
     print(f"Using MSVC version: {msvc_ver}")
 
-    # --- CRT packages ---
-    pkg_info = find_crt_packages(manifest, msvc_ver)
+    pkg_info = find_packages(manifest, msvc_ver)
     if "crt_headers" not in pkg_info:
         print("ERROR: CRT headers package not found", file=sys.stderr)
         sys.exit(1)
@@ -524,149 +487,142 @@ def main():
     for key, info in pkg_info.items():
         print(f"  {key}: {info['id']} ({info['size'] / (1024*1024):.1f} MB)")
 
-    # --- Windows SDK version ---
     if args.sdk_version:
         sdk_ver = args.sdk_version
     else:
         sdk_ver = nuget_latest_version("Microsoft.Windows.SDK.CPP")
     print(f"Windows SDK version: {sdk_ver}")
 
-    output_dir = Path(args.output_dir).resolve()
-
     if args.cache_dir:
         cache_dir = Path(args.cache_dir).resolve()
         cache_dir.mkdir(parents=True, exist_ok=True)
         cleanup_cache = False
     else:
-        import tempfile
-
         cache_dir = Path(tempfile.mkdtemp(prefix="msvc-cache-"))
         cleanup_cache = True
 
-    try:
-        # Download CRT VSIXes
-        print("\nDownloading CRT packages:")
-        vsix_paths = {}
-        for key, info in pkg_info.items():
-            fname = f"{info['id']}.vsix"
-            dest = cache_dir / fname
-            download(info["url"], dest)
-            actual = sha256sum(dest)
-            if info["sha256"] and actual != info["sha256"]:
-                print(f"  WARNING: SHA256 mismatch for {fname}")
-                print(f"    expected: {info['sha256']}")
-                print(f"    actual:   {actual}")
-            vsix_paths[key] = dest
+    # Download CRT VSIXes
+    print("\nDownloading CRT packages:")
+    vsix_paths: dict[str, Path] = {}
+    for key, info in pkg_info.items():
+        fname = f"{info['id']}.vsix"
+        dest = cache_dir / fname
+        download(info["url"], dest)
+        actual = sha256sum(dest)
+        if info["sha256"] and actual != info["sha256"]:
+            print(f"  WARNING: SHA256 mismatch for {fname}")
+            print(f"    expected: {info['sha256']}")
+            print(f"    actual:   {actual}")
+        vsix_paths[key] = dest
 
-        # Download Windows SDK NuGet packages
-        print("\nDownloading Windows SDK packages:")
-        sdk_nupkgs = {}
-        for pkg_id in [
-            "Microsoft.Windows.SDK.CPP",
-            "Microsoft.Windows.SDK.CPP.x64",
-            "Microsoft.Windows.SDK.CPP.arm64",
-        ]:
-            fname = f"{pkg_id}.{sdk_ver}.nupkg"
-            dest = cache_dir / fname
-            url = nuget_download_url(pkg_id, sdk_ver)
-            download(url, dest)
-            sdk_nupkgs[pkg_id] = dest
+    # Download Windows SDK NuGet packages
+    print("\nDownloading Windows SDK packages:")
+    sdk_nupkgs: dict[str, Path] = {}
+    for pkg_id in [
+        "Microsoft.Windows.SDK.CPP",
+        "Microsoft.Windows.SDK.CPP.x64",
+        "Microsoft.Windows.SDK.CPP.arm64",
+    ]:
+        fname = f"{pkg_id}.{sdk_ver}.nupkg"
+        dest = cache_dir / fname
+        url = nuget_download_url(pkg_id, sdk_ver)
+        download(url, dest)
+        sdk_nupkgs[pkg_id] = dest
 
-        # Extract CRT
-        print("\nExtracting CRT packages:")
-        import tempfile as _tf
+    # Extract CRT
+    print("\nExtracting CRT packages:")
+    work_dir = Path(tempfile.mkdtemp(prefix="msvc-work-"))
+    crt_extracts: dict[str, str] = {}
+    for key, vsix in vsix_paths.items():
+        ext_dir = work_dir / key
+        ext_dir.mkdir()
+        print(f"  {key}: {vsix.name}")
+        extract_zip(vsix, ext_dir)
+        crt_extracts[key] = str(ext_dir)
 
-        work_dir = Path(_tf.mkdtemp(prefix="msvc-work-"))
-        crt_extracts = {}
-        for key, vsix in vsix_paths.items():
-            ext_dir = work_dir / key
-            ext_dir.mkdir()
-            print(f"  {key}: {vsix.name}")
-            extract_zip(vsix, ext_dir)
-            crt_extracts[key] = str(ext_dir)
+    # Extract SDK
+    print("\nExtracting Windows SDK packages:")
+    sdk_headers_dir: str | None = None
+    sdk_libs_dirs: dict[str, str] = {}
+    for pkg_id, nupkg in sdk_nupkgs.items():
+        ext_dir = work_dir / pkg_id.replace(".", "_")
+        ext_dir.mkdir()
+        print(f"  {pkg_id}: {nupkg.name}")
+        extract_zip(nupkg, ext_dir)
+        if pkg_id == "Microsoft.Windows.SDK.CPP":
+            sdk_headers_dir = str(ext_dir)
+        elif pkg_id.endswith(".x64"):
+            sdk_libs_dirs["x64"] = str(ext_dir)
+        elif pkg_id.endswith(".arm64"):
+            sdk_libs_dirs["arm64"] = str(ext_dir)
 
-        # Extract SDK
-        print("\nExtracting Windows SDK packages:")
-        sdk_headers_dir = None
-        sdk_libs_dirs = {}
-        for pkg_id, nupkg in sdk_nupkgs.items():
-            ext_dir = work_dir / pkg_id.replace(".", "_")
-            ext_dir.mkdir()
-            print(f"  {pkg_id}: {nupkg.name}")
-            extract_zip(nupkg, ext_dir)
-            if pkg_id == "Microsoft.Windows.SDK.CPP":
-                sdk_headers_dir = str(ext_dir)
-            elif pkg_id.endswith(".x64"):
-                sdk_libs_dirs["x64"] = str(ext_dir)
-            elif pkg_id.endswith(".arm64"):
-                sdk_libs_dirs["arm64"] = str(ext_dir)
-
-        if args.inspect:
-            print("\nCRT package contents:")
-            for key, ext_dir in crt_extracts.items():
-                print(f"\n=== {key} ===")
-                content = find_content_dir(ext_dir, "include")
+    if args.inspect:
+        print("\nCRT package contents:")
+        for key, ext_dir in crt_extracts.items():
+            print(f"\n=== {key} ===")
+            content = find_content_dir(ext_dir, "include")
+            if content:
+                count = sum(1 for _, _, f in os.walk(content) for _ in f)
+                print(f"  include/ ({count} files)")
+            for arch in ["x64", "arm64"]:
+                content = find_content_dir(ext_dir, os.path.join("lib", arch))
                 if content:
                     count = sum(1 for _, _, f in os.walk(content) for _ in f)
-                    print(f"  include/ ({count} files)")
-                for arch in ["x64", "arm64"]:
-                    content = find_content_dir(ext_dir, os.path.join("lib", arch))
-                    if content:
-                        count = sum(1 for _, _, f in os.walk(content) for _ in f)
-                        print(f"  lib/{arch}/ ({count} files)")
-            print("\n=== SDK headers ===")
-            if sdk_headers_dir:
-                inc = find_sdk_dir(sdk_headers_dir, "Include")
-                if inc:
-                    for sub in sorted(os.listdir(inc)):
-                        subpath = os.path.join(inc, sub)
-                        if os.path.isdir(subpath):
-                            count = sum(1 for _, _, f in os.walk(subpath) for _ in f)
-                            print(f"  {sub}/ ({count} files)")
-            for arch, ext_dir in sdk_libs_dirs.items():
-                print(f"\n=== SDK libs {arch} ===")
-                for libtype in ["ucrt", "um"]:
-                    d = os.path.join(ext_dir, "c", libtype, arch)
-                    if os.path.isdir(d):
-                        count = len([f for f in os.listdir(d) if f.endswith(".lib") or f.endswith(".Lib")])
-                        print(f"  {libtype}/ ({count} .lib files)")
-            shutil.rmtree(work_dir)
-            return
-
-        # Assemble into output directory
-        print("\nAssembling directory tree:")
-        if output_dir.exists():
-            shutil.rmtree(output_dir)
-        output_dir.mkdir(parents=True)
-        assemble_tree(crt_extracts, sdk_headers_dir, sdk_libs_dirs, str(output_dir))
-
-        # Generate meson.build
-        print("\nGenerating meson.build:")
-        meson_path = generate_meson_build(
-            version, msvc_ver, sdk_ver, str(output_dir), pkg_info
-        )
-        print(f"  {meson_path}")
-
-        x64_count = len(collect_libs(os.path.join(str(output_dir), "lib", "x64")))
-        arm64_count = len(collect_libs(os.path.join(str(output_dir), "lib", "arm64")))
-
-        print(f"\n{'='*60}")
-        print(f"Meson subproject ready: {output_dir}")
-        print(f"  headers + {x64_count} x64 libs + {arm64_count} arm64 libs")
-        print(f"\nUsage:")
-        print(f"  cp -r {output_dir} /path/to/your-project/subprojects/msvc-crt")
-        print(f"  # or symlink:")
-        print(f"  ln -s {output_dir} /path/to/your-project/subprojects/msvc-crt")
-        print(f"\n  # In your meson.build:")
-        print(f"  msvc_crt = subproject('msvc-crt')")
-        print(f"  msvc_crt_dep = msvc_crt.get_variable('msvc_crt_dep')")
-
+                    print(f"  lib/{arch}/ ({count} files)")
+        print("\n=== SDK headers ===")
+        if sdk_headers_dir:
+            inc = find_sdk_dir(sdk_headers_dir, "Include")
+            if inc:
+                for sub in sorted(os.listdir(inc)):
+                    subpath = os.path.join(inc, sub)
+                    if os.path.isdir(subpath):
+                        count = sum(1 for _, _, f in os.walk(subpath) for _ in f)
+                        print(f"  {sub}/ ({count} files)")
+        for arch, ext_dir_str in sdk_libs_dirs.items():
+            print(f"\n=== SDK libs {arch} ===")
+            for libtype in ["ucrt", "um"]:
+                d = os.path.join(ext_dir_str, "c", libtype, arch)
+                if os.path.isdir(d):
+                    count = len(
+                        [
+                            f
+                            for f in os.listdir(d)
+                            if f.endswith(".lib") or f.endswith(".Lib")
+                        ]
+                    )
+                    print(f"  {libtype}/ ({count} .lib files)")
         shutil.rmtree(work_dir)
+        return None
 
-    finally:
-        if cleanup_cache:
-            shutil.rmtree(cache_dir)
+    # Assemble
+    print("\nAssembling directory tree:")
+    if staging_dir is not None:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir)
+        staging_dir.mkdir(parents=True)
+        staging = staging_dir
+    else:
+        staging = work_dir / f"msvc-crt-{version}"
+        staging.mkdir()
+    assemble_tree(crt_extracts, sdk_headers_dir, sdk_libs_dirs, str(staging))
+
+    return MsvcContext(
+        manifest=manifest,
+        versions=versions,
+        msvc_ver=msvc_ver,
+        version=version,
+        sdk_ver=sdk_ver,
+        pkg_info=pkg_info,
+        staging_dir=str(staging),
+        work_dir=work_dir,
+        cache_dir=cache_dir,
+        cleanup_cache=cleanup_cache,
+    )
 
 
-if __name__ == "__main__":
-    main()
+def cleanup(ctx: MsvcContext) -> None:
+    """Remove temporary directories created by prepare()."""
+    if ctx.work_dir.exists():
+        shutil.rmtree(ctx.work_dir)
+    if ctx.cleanup_cache and ctx.cache_dir.exists():
+        shutil.rmtree(ctx.cache_dir)

@@ -16,24 +16,25 @@ Supported architectures: x86_64 and ARM64.
 All filenames are lowercased and `#include` directives are patched so
 headers work on ext4/btrfs/xfs.
 
-## Generators
+## Usage
 
-### Meson subproject (`msvc-generate-meson.py`)
+```sh
+./gen meson --cache-dir .cache --output-dir msvc-crt   # Meson subproject
+./gen rpm   --cache-dir .cache                          # RPM spec + tarball
+```
+
+### Meson subproject
 
 Produces a ready-to-use Meson subproject directory with headers, libs,
 and a `meson.build` that exposes `dependency('msvc-crt')`.
 
-```sh
-python3 msvc-generate-meson.py --cache-dir .cache --output-dir msvc-crt
-```
-
-### RPM package (`generate-msvc-rpm.py`)
+### RPM package
 
 Produces a tarball and spec file for building RPMs locally. The output
 cannot be hosted on COPR or Fedora repos due to Microsoft's license.
 
 ```sh
-python3 generate-msvc-rpm.py --cache-dir .cache
+./gen rpm --cache-dir .cache
 rpmbuild -ba msvc-crt.spec
 ```
 
@@ -48,7 +49,7 @@ rpmbuild -ba msvc-crt.spec
 Generate the subproject (downloads ~350 MB, cached for reruns):
 
 ```sh
-python3 msvc-generate-meson.py --cache-dir .cache --output-dir msvc-crt
+./gen meson --cache-dir .cache --output-dir msvc-crt
 ```
 
 Use it in your Meson project:
@@ -95,23 +96,18 @@ For static CRT with no DLL dependencies beyond `KERNEL32.dll`:
 meson setup builddir --cross-file x86_64-windows-msvc.txt -Db_vscrt=mt
 ```
 
-## Generator options
+## Options
 
-Both generators accept similar options:
+Both generators accept the same options:
 
 ```
 --msvc-version VERSION    MSVC toolchain version slug (default: latest)
+--sdk-version VERSION     Windows SDK NuGet version (default: latest)
 --channel {2022,2022-pre} VS release channel (default: 2022)
+--output-dir DIR          Output directory
 --cache-dir DIR           Cache for downloads (default: temp)
 --list-versions           List available MSVC versions and exit
 --inspect                 Show package contents without generating output
-```
-
-The Meson generator also accepts:
-
-```
---sdk-version VERSION     Windows SDK NuGet version (default: latest)
---output-dir DIR          Output directory (default: msvc-crt)
 ```
 
 ## License

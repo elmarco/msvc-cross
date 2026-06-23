@@ -10,6 +10,9 @@ msvc-crt/
 # Meson subproject links
 hello-msvc/subprojects/
 
+# Python bytecode
+__pycache__/
+
 # Build directories
 hello-msvc/builddir/
 builddir-mingw/
