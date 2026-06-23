@@ -5,10 +5,14 @@
 # Upstream VS installer packages:
 # crt_arm64: Microsoft.VC.14.44.17.14.CRT.ARM64.Desktop.base v14.44.35226
 #   https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/ba1aeca6d6470d2b3b318ec7bffb3e61f9a736cfb76d8a7d18e004a8e7c26651/Microsoft.VC.14.44.17.14.CRT.ARM64.Desktop.base.vsix
+# crt_arm64_store: Microsoft.VC.14.44.17.14.CRT.ARM64.Store.base v14.44.35226
+#   https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/57ece91747be72fdd9ed0c39b83225011c8afba6b6f616a23ace54d0522f79e9/Microsoft.VC.14.44.17.14.CRT.ARM64.Store.base.vsix
 # crt_headers: Microsoft.VC.14.44.17.14.CRT.Headers.base v14.44.35220
 #   https://download.visualstudio.microsoft.com/download/pr/c610cd8c-801b-44b8-a80a-82cc382aeb43/852382a9aa73502b7849c1bcadfb603ba7175c4e8b60e6aba03c7de711d4ece5/Microsoft.VC.14.44.17.14.CRT.Headers.base.vsix
 # crt_x64: Microsoft.VC.14.44.17.14.CRT.x64.Desktop.base v14.44.35226
 #   https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/f01f701a7bcd9587a340898c851424f6a52bb913a70c185ff0d5bf0288c5831a/Microsoft.VC.14.44.17.14.CRT.x64.Desktop.base.vsix
+# crt_x64_store: Microsoft.VC.14.44.17.14.CRT.x64.Store.base v14.44.35226
+#   https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/9135b03c0df53c7a0aa9bef7230a1c2ff4263a0ee7baa7e419d034f484f6bb56/Microsoft.VC.14.44.17.14.CRT.x64.Store.base.vsix
 #
 # NOTE: The MSVC CRT is distributed under Microsoft's proprietary license.
 # This package cannot be hosted on COPR or in Fedora repositories.
@@ -53,8 +57,9 @@ Summary:        MSVC CRT x64 libraries for cross-compilation
 Requires:       msvc-crt-headers = %{version}-%{release}
 
 %description -n msvc-crt-x64
-x64 static CRT libraries (libcmt.lib, libvcruntime.lib, etc.) from
-Microsoft Visual C++, installed under /usr/x86_64-windows-msvc/lib/msvc/.
+x64 CRT libraries (static: libcmt.lib, libvcruntime.lib; DLL import:
+msvcrt.lib, vcruntime.lib, etc.) from Microsoft Visual C++, installed
+under /usr/x86_64-windows-msvc/lib/msvc/.
 
 # ---------------------------------------------------------------------------
 # ARM64 libraries
@@ -64,8 +69,8 @@ Summary:        MSVC CRT ARM64 libraries for cross-compilation
 Requires:       msvc-crt-headers = %{version}-%{release}
 
 %description -n msvc-crt-arm64
-ARM64 static CRT libraries from Microsoft Visual C++, installed under
-/usr/aarch64-windows-msvc/lib/msvc/.
+ARM64 CRT libraries (static and DLL import) from Microsoft Visual C++,
+installed under /usr/aarch64-windows-msvc/lib/msvc/.
 
 # ===========================================================================
 
@@ -102,5 +107,5 @@ cp -a lib/arm64 %{buildroot}%{_prefix}/aarch64-windows-msvc/lib/msvc
 %{_prefix}/aarch64-windows-msvc/lib/msvc/
 
 %changelog
-* Fri Jun 19 2026 MSVC packager <msvc@fedora> - 14.44.35220-1
+* Tue Jun 23 2026 MSVC packager <msvc@fedora> - 14.44.35220-1
 - Auto-generated from Visual Studio installer packages
