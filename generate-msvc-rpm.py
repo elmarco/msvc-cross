@@ -85,6 +85,10 @@ def find_packages(manifest, msvc_ver):
             key = "crt_x64"
         elif pid.endswith(".CRT.ARM64.Desktop.base"):
             key = "crt_arm64"
+        elif pid.endswith(".CRT.x64.Store.base"):
+            key = "crt_x64_store"
+        elif pid.endswith(".CRT.ARM64.Store.base"):
+            key = "crt_arm64_store"
         if key:
             payloads = p.get("payloads", [])
             if payloads:
@@ -231,23 +235,29 @@ def assemble_tree(extracts, staging_dir):
             shutil.copytree(src, inc_dir, dirs_exist_ok=True)
             print(f"  headers: {len(os.listdir(inc_dir))} top-level entries")
 
-    # x64 libs
-    if "crt_x64" in extracts:
-        src = find_content_dir(extracts["crt_x64"], os.path.join("lib", "x64"))
-        if src:
-            os.makedirs(lib_x64_dir, exist_ok=True)
-            shutil.copytree(src, lib_x64_dir, dirs_exist_ok=True)
-            libs = [f for f in os.listdir(lib_x64_dir) if f.endswith(".lib")]
-            print(f"  x64 libs: {len(libs)} .lib files")
+    # x64 libs (static from Desktop, DLL import libs from Store)
+    for crt_key, lib_dir in [("crt_x64", lib_x64_dir), ("crt_x64_store", lib_x64_dir)]:
+        if crt_key in extracts:
+            src = find_content_dir(extracts[crt_key], os.path.join("lib", "x64"))
+            if src:
+                os.makedirs(lib_dir, exist_ok=True)
+                before = len([f for f in os.listdir(lib_dir) if f.endswith(".lib")])
+                shutil.copytree(src, lib_dir, dirs_exist_ok=True)
+                after = len([f for f in os.listdir(lib_dir) if f.endswith(".lib")])
+                label = "store" if "store" in crt_key else "desktop"
+                print(f"  x64 crt {label} libs: {after - before} .lib files")
 
-    # ARM64 libs
-    if "crt_arm64" in extracts:
-        src = find_content_dir(extracts["crt_arm64"], os.path.join("lib", "arm64"))
-        if src:
-            os.makedirs(lib_arm64_dir, exist_ok=True)
-            shutil.copytree(src, lib_arm64_dir, dirs_exist_ok=True)
-            libs = [f for f in os.listdir(lib_arm64_dir) if f.endswith(".lib")]
-            print(f"  arm64 libs: {len(libs)} .lib files")
+    # ARM64 libs (static from Desktop, DLL import libs from Store)
+    for crt_key, lib_dir in [("crt_arm64", lib_arm64_dir), ("crt_arm64_store", lib_arm64_dir)]:
+        if crt_key in extracts:
+            src = find_content_dir(extracts[crt_key], os.path.join("lib", "arm64"))
+            if src:
+                os.makedirs(lib_dir, exist_ok=True)
+                before = len([f for f in os.listdir(lib_dir) if f.endswith(".lib")])
+                shutil.copytree(src, lib_dir, dirs_exist_ok=True)
+                after = len([f for f in os.listdir(lib_dir) if f.endswith(".lib")])
+                label = "store" if "store" in crt_key else "desktop"
+                print(f"  arm64 crt {label} libs: {after - before} .lib files")
 
     # Generate license notice (VSIX packages don't embed license text)
     license_path = os.path.join(staging_dir, "LICENSE.txt")
@@ -350,8 +360,9 @@ Summary:        MSVC CRT x64 libraries for cross-compilation
 Requires:       msvc-crt-headers = %{{version}}-%{{release}}
 
 %description -n msvc-crt-x64
-x64 static CRT libraries (libcmt.lib, libvcruntime.lib, etc.) from
-Microsoft Visual C++, installed under /usr/x86_64-windows-msvc/lib/msvc/.
+x64 CRT libraries (static: libcmt.lib, libvcruntime.lib; DLL import:
+msvcrt.lib, vcruntime.lib, etc.) from Microsoft Visual C++, installed
+under /usr/x86_64-windows-msvc/lib/msvc/.
 
 # ---------------------------------------------------------------------------
 # ARM64 libraries
@@ -361,8 +372,8 @@ Summary:        MSVC CRT ARM64 libraries for cross-compilation
 Requires:       msvc-crt-headers = %{{version}}-%{{release}}
 
 %description -n msvc-crt-arm64
-ARM64 static CRT libraries from Microsoft Visual C++, installed under
-/usr/aarch64-windows-msvc/lib/msvc/.
+ARM64 CRT libraries (static and DLL import) from Microsoft Visual C++,
+installed under /usr/aarch64-windows-msvc/lib/msvc/.
 
 # ===========================================================================
 
