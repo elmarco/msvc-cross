@@ -22,22 +22,21 @@ from msvc.common import (
 # RPM-specific generation
 # ---------------------------------------------------------------------------
 
+ARCH_TRIPLES = [
+    ("x64", "x86_64-windows-msvc", "x86_64", "AMD64", "msvc"),
+    ("arm64", "aarch64-windows-msvc", "aarch64", "ARM64", "msvc-arm64"),
+]
+
 
 def generate_pc_files(version: str, staging_dir: str) -> None:
     """Generate per-arch pkg-config files."""
-    for arch, triple in [
-        ("x64", "x86_64-windows-msvc"),
-        ("arm64", "aarch64-windows-msvc"),
-    ]:
+    inc_subdirs = _find_include_subdirs(staging_dir)
+
+    for arch, triple, *_ in ARCH_TRIPLES:
         if not os.path.isdir(os.path.join(staging_dir, "lib", arch)):
             continue
         pc_dir = os.path.join(staging_dir, "pkgconfig", arch)
         os.makedirs(pc_dir, exist_ok=True)
-
-        inc_subdirs = []
-        for sub in ["msvc", "ucrt", "um", "shared", "winrt"]:
-            if os.path.isdir(os.path.join(staging_dir, "include", sub)):
-                inc_subdirs.append(sub)
 
         cflags = " ".join(f"-isystem ${{includedir}}/{sub}" for sub in inc_subdirs)
         pc = (
@@ -55,6 +54,177 @@ def generate_pc_files(version: str, staging_dir: str) -> None:
         with open(pc_path, "w") as f:
             f.write(pc)
         print(f"  {pc_path}")
+
+
+def _find_include_subdirs(staging_dir: str) -> list[str]:
+    subdirs = []
+    for sub in ["msvc", "ucrt", "um", "shared", "winrt"]:
+        if os.path.isdir(os.path.join(staging_dir, "include", sub)):
+            subdirs.append(sub)
+    return subdirs
+
+
+def generate_personality_files(staging_dir: str) -> None:
+    """Generate per-arch pkgconf personality files."""
+    inc_subdirs = _find_include_subdirs(staging_dir)
+    inc_paths = ":".join(f"/usr/share/msvc/include/{s}" for s in inc_subdirs)
+
+    for arch, triple, *_ in ARCH_TRIPLES:
+        if not os.path.isdir(os.path.join(staging_dir, "lib", arch)):
+            continue
+        out_dir = os.path.join(staging_dir, "personality")
+        os.makedirs(out_dir, exist_ok=True)
+
+        personality = (
+            f"Triplet: {triple}\n"
+            f"DefaultSearchPaths: /usr/{triple}/lib/pkgconfig\n"
+            f"SystemIncludePaths: {inc_paths}\n"
+            f"SystemLibraryPaths: /usr/{triple}/lib/msvc\n"
+        )
+        path = os.path.join(out_dir, f"{triple}.personality")
+        with open(path, "w") as f:
+            f.write(personality)
+        print(f"  {path}")
+
+
+def generate_cross_files(staging_dir: str) -> None:
+    """Generate per-arch Meson cross files."""
+    for arch, triple, cpu, *_ in ARCH_TRIPLES:
+        if not os.path.isdir(os.path.join(staging_dir, "lib", arch)):
+            continue
+        out_dir = os.path.join(staging_dir, "cross")
+        os.makedirs(out_dir, exist_ok=True)
+
+        cross = (
+            f"[binaries]\n"
+            f"c = 'clang'\n"
+            f"cpp = 'clang++'\n"
+            f"ar = 'llvm-lib'\n"
+            f"ld = 'lld-link'\n"
+            f"strip = 'true'\n"
+            f"windres = 'llvm-rc'\n"
+            f"pkg-config = '{triple}-pkg-config'\n"
+            f"\n"
+            f"[built-in options]\n"
+            f"c_args = ['--target={triple}']\n"
+            f"cpp_args = ['--target={triple}']\n"
+            f"c_link_args = ['--target={triple}', '-fuse-ld=lld']\n"
+            f"cpp_link_args = ['--target={triple}', '-fuse-ld=lld']\n"
+            f"\n"
+            f"[host_machine]\n"
+            f"system = 'windows'\n"
+            f"cpu_family = '{cpu}'\n"
+            f"cpu = '{cpu}'\n"
+            f"endian = 'little'\n"
+        )
+        path = os.path.join(out_dir, f"{triple}.txt")
+        with open(path, "w") as f:
+            f.write(cross)
+        print(f"  {path}")
+
+
+def generate_cmake_toolchains(staging_dir: str) -> None:
+    """Generate per-arch CMake toolchain files."""
+    inc_subdirs = _find_include_subdirs(staging_dir)
+    inc_flags = " ".join(f"-isystem /usr/share/msvc/include/{s}" for s in inc_subdirs)
+
+    for arch, triple, _cpu, cmake_proc, *_ in ARCH_TRIPLES:
+        if not os.path.isdir(os.path.join(staging_dir, "lib", arch)):
+            continue
+        out_dir = os.path.join(staging_dir, "cross")
+        os.makedirs(out_dir, exist_ok=True)
+
+        toolchain = (
+            f'set(CMAKE_SYSTEM_NAME Windows)\n'
+            f'set(CMAKE_SYSTEM_PROCESSOR {cmake_proc})\n'
+            f'\n'
+            f'if(NOT DEFINED ENV{{CC}})\n'
+            f'  set(CMAKE_C_COMPILER clang)\n'
+            f'endif()\n'
+            f'if(NOT DEFINED ENV{{CXX}})\n'
+            f'  set(CMAKE_CXX_COMPILER clang++)\n'
+            f'endif()\n'
+            f'set(CMAKE_C_COMPILER_TARGET {triple})\n'
+            f'set(CMAKE_CXX_COMPILER_TARGET {triple})\n'
+            f'\n'
+            f'set(CMAKE_LINKER lld-link)\n'
+            f'set(CMAKE_AR llvm-lib)\n'
+            f'set(CMAKE_RC_COMPILER llvm-rc)\n'
+            f'\n'
+            f'set(CMAKE_C_FLAGS_INIT "{inc_flags}")\n'
+            f'set(CMAKE_CXX_FLAGS_INIT "${{CMAKE_C_FLAGS_INIT}}")\n'
+            f'set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld -Wl,/LIBPATH:/usr/{triple}/lib/msvc")\n'
+            f'set(CMAKE_SHARED_LINKER_FLAGS_INIT "${{CMAKE_EXE_LINKER_FLAGS_INIT}}")\n'
+            f'set(CMAKE_MODULE_LINKER_FLAGS_INIT "${{CMAKE_EXE_LINKER_FLAGS_INIT}}")\n'
+            f'\n'
+            f'set(CMAKE_FIND_ROOT_PATH /usr/{triple})\n'
+            f'set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\n'
+            f'set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)\n'
+            f'set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)\n'
+            f'set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)\n'
+        )
+        path = os.path.join(out_dir, f"toolchain-{triple}.cmake")
+        with open(path, "w") as f:
+            f.write(toolchain)
+        print(f"  {path}")
+
+
+def generate_helper_scripts(staging_dir: str) -> None:
+    """Generate per-arch msvc-{cmake,config,make,meson} wrapper scripts."""
+    inc_subdirs = _find_include_subdirs(staging_dir)
+    inc_flags = " ".join(f"-isystem /usr/share/msvc/include/{s}" for s in inc_subdirs)
+
+    for arch, triple, _cpu, _cmake_proc, prefix in ARCH_TRIPLES:
+        if not os.path.isdir(os.path.join(staging_dir, "lib", arch)):
+            continue
+        out_dir = os.path.join(staging_dir, "bin")
+        os.makedirs(out_dir, exist_ok=True)
+
+        lib_flags = f"-Wl,/LIBPATH:/usr/{triple}/lib/msvc"
+
+        env_block = (
+            f'export CC="${{CC:-clang}}"\n'
+            f'export CXX="${{CXX:-clang++}}"\n'
+            f'export CFLAGS="--target={triple} {inc_flags} $CFLAGS"\n'
+            f'export CXXFLAGS="--target={triple} {inc_flags} $CXXFLAGS"\n'
+            f'export LDFLAGS="--target={triple} -fuse-ld=lld {lib_flags} $LDFLAGS"\n'
+            f'export AR="${{AR:-llvm-lib}}"\n'
+            f'export RANLIB="${{RANLIB:-true}}"\n'
+            f'export STRIP="${{STRIP:-true}}"\n'
+            f'export RC="${{RC:-llvm-rc}}"\n'
+        )
+
+        scripts = {
+            f"{prefix}-meson": (
+                f"#!/bin/sh\n"
+                f"exec meson setup "
+                f"--cross-file /usr/share/msvc-cross/{triple}.txt "
+                f'"$@"\n'
+            ),
+            f"{prefix}-cmake": (
+                f"#!/bin/sh\n"
+                f"exec cmake "
+                f"-DCMAKE_TOOLCHAIN_FILE=/usr/share/msvc-cross/toolchain-{triple}.cmake "
+                f'"$@"\n'
+            ),
+            f"{prefix}-config": (
+                f"#!/bin/sh\n"
+                f"{env_block}"
+                f'exec ./configure --host={triple} "$@"\n'
+            ),
+            f"{prefix}-make": (
+                f"#!/bin/sh\n"
+                f"{env_block}"
+                f'exec make "$@"\n'
+            ),
+        }
+
+        for name, content in scripts.items():
+            path = os.path.join(out_dir, name)
+            with open(path, "w") as f:
+                f.write(content)
+            os.chmod(path, 0o755)
+            print(f"  {path}")
 
 
 def create_tarball(staging_dir: str, tarball_name: str, output_dir: str) -> str:
@@ -136,11 +306,15 @@ lowercased and #include directives are fixed for case-sensitive filesystems.
 %package -n msvc-cross-x64
 Summary:        MSVC CRT and Windows SDK x64 libraries for cross-compilation
 Requires:       msvc-cross-headers = %{{version}}-%{{release}}
+Requires:       pkgconf-pkg-config
+Requires:       clang
+Requires:       lld
 
 %description -n msvc-cross-x64
 x64 import libraries: MSVC CRT (libcmt.lib, msvcrt.lib), UCRT, and
-Windows SDK (kernel32.lib, user32.lib, etc.). Includes a pkg-config file
-for Meson integration via dependency('msvc-cross').
+Windows SDK (kernel32.lib, user32.lib, etc.). Includes a Meson cross file,
+a pkgconf personality, and a pkg-config file for integration via
+dependency('msvc-cross').
 
 # ---------------------------------------------------------------------------
 # ARM64 libraries
@@ -148,10 +322,14 @@ for Meson integration via dependency('msvc-cross').
 %package -n msvc-cross-arm64
 Summary:        MSVC CRT and Windows SDK ARM64 libraries for cross-compilation
 Requires:       msvc-cross-headers = %{{version}}-%{{release}}
+Requires:       pkgconf-pkg-config
+Requires:       clang
+Requires:       lld
 
 %description -n msvc-cross-arm64
 ARM64 import libraries: MSVC CRT, UCRT, and Windows SDK. Includes a
-pkg-config file for Meson integration via dependency('msvc-cross').
+Meson cross file, a pkgconf personality, and a pkg-config file for
+integration via dependency('msvc-cross').
 
 # ===========================================================================
 
@@ -166,17 +344,36 @@ pkg-config file for Meson integration via dependency('msvc-cross').
 mkdir -p %{{buildroot}}%{{_datadir}}/msvc
 cp -a include %{{buildroot}}%{{_datadir}}/msvc/include
 
-# x64 libs + pkg-config
+# x64
 mkdir -p %{{buildroot}}%{{_prefix}}/x86_64-windows-msvc/lib
 cp -a lib/x64 %{{buildroot}}%{{_prefix}}/x86_64-windows-msvc/lib/msvc
 mkdir -p %{{buildroot}}%{{_prefix}}/x86_64-windows-msvc/lib/pkgconfig
 cp -a pkgconfig/x64/msvc-cross.pc %{{buildroot}}%{{_prefix}}/x86_64-windows-msvc/lib/pkgconfig/
+mkdir -p %{{buildroot}}%{{_datadir}}/msvc-cross
+cp -a cross/x86_64-windows-msvc.txt %{{buildroot}}%{{_datadir}}/msvc-cross/
+cp -a cross/toolchain-x86_64-windows-msvc.cmake %{{buildroot}}%{{_datadir}}/msvc-cross/
+mkdir -p %{{buildroot}}%{{_datadir}}/pkgconfig/personality.d
+cp -a personality/x86_64-windows-msvc.personality %{{buildroot}}%{{_datadir}}/pkgconfig/personality.d/
+mkdir -p %{{buildroot}}%{{_bindir}}
+ln -s pkgconf %{{buildroot}}%{{_bindir}}/x86_64-windows-msvc-pkg-config
+install -m 755 bin/msvc-cmake %{{buildroot}}%{{_bindir}}/
+install -m 755 bin/msvc-config %{{buildroot}}%{{_bindir}}/
+install -m 755 bin/msvc-make %{{buildroot}}%{{_bindir}}/
+install -m 755 bin/msvc-meson %{{buildroot}}%{{_bindir}}/
 
-# ARM64 libs + pkg-config
+# ARM64
 mkdir -p %{{buildroot}}%{{_prefix}}/aarch64-windows-msvc/lib
 cp -a lib/arm64 %{{buildroot}}%{{_prefix}}/aarch64-windows-msvc/lib/msvc
 mkdir -p %{{buildroot}}%{{_prefix}}/aarch64-windows-msvc/lib/pkgconfig
 cp -a pkgconfig/arm64/msvc-cross.pc %{{buildroot}}%{{_prefix}}/aarch64-windows-msvc/lib/pkgconfig/
+cp -a cross/aarch64-windows-msvc.txt %{{buildroot}}%{{_datadir}}/msvc-cross/
+cp -a cross/toolchain-aarch64-windows-msvc.cmake %{{buildroot}}%{{_datadir}}/msvc-cross/
+cp -a personality/aarch64-windows-msvc.personality %{{buildroot}}%{{_datadir}}/pkgconfig/personality.d/
+ln -s pkgconf %{{buildroot}}%{{_bindir}}/aarch64-windows-msvc-pkg-config
+install -m 755 bin/msvc-arm64-cmake %{{buildroot}}%{{_bindir}}/
+install -m 755 bin/msvc-arm64-config %{{buildroot}}%{{_bindir}}/
+install -m 755 bin/msvc-arm64-make %{{buildroot}}%{{_bindir}}/
+install -m 755 bin/msvc-arm64-meson %{{buildroot}}%{{_bindir}}/
 
 %files -n msvc-cross-headers
 %license LICENSE.txt
@@ -187,11 +384,27 @@ cp -a pkgconfig/arm64/msvc-cross.pc %{{buildroot}}%{{_prefix}}/aarch64-windows-m
 %license LICENSE.txt
 %{{_prefix}}/x86_64-windows-msvc/lib/msvc/
 %{{_prefix}}/x86_64-windows-msvc/lib/pkgconfig/
+%{{_datadir}}/msvc-cross/x86_64-windows-msvc.txt
+%{{_datadir}}/msvc-cross/toolchain-x86_64-windows-msvc.cmake
+%{{_datadir}}/pkgconfig/personality.d/x86_64-windows-msvc.personality
+%{{_bindir}}/x86_64-windows-msvc-pkg-config
+%{{_bindir}}/msvc-cmake
+%{{_bindir}}/msvc-config
+%{{_bindir}}/msvc-make
+%{{_bindir}}/msvc-meson
 
 %files -n msvc-cross-arm64
 %license LICENSE.txt
 %{{_prefix}}/aarch64-windows-msvc/lib/msvc/
 %{{_prefix}}/aarch64-windows-msvc/lib/pkgconfig/
+%{{_datadir}}/msvc-cross/aarch64-windows-msvc.txt
+%{{_datadir}}/msvc-cross/toolchain-aarch64-windows-msvc.cmake
+%{{_datadir}}/pkgconfig/personality.d/aarch64-windows-msvc.personality
+%{{_bindir}}/aarch64-windows-msvc-pkg-config
+%{{_bindir}}/msvc-arm64-cmake
+%{{_bindir}}/msvc-arm64-config
+%{{_bindir}}/msvc-arm64-make
+%{{_bindir}}/msvc-arm64-meson
 
 %changelog
 * {changelog_date} MSVC packager <msvc@fedora> - {version}-1
@@ -242,6 +455,18 @@ def main() -> None:
 
         print("\nGenerating pkg-config files:")
         generate_pc_files(ctx.version, ctx.staging_dir)
+
+        print("\nGenerating pkgconf personality files:")
+        generate_personality_files(ctx.staging_dir)
+
+        print("\nGenerating Meson cross files:")
+        generate_cross_files(ctx.staging_dir)
+
+        print("\nGenerating CMake toolchain files:")
+        generate_cmake_toolchains(ctx.staging_dir)
+
+        print("\nGenerating helper scripts:")
+        generate_helper_scripts(ctx.staging_dir)
 
         print("\nCreating tarball:")
         tarball_name = f"msvc-cross-{ctx.version}.tar.xz"
